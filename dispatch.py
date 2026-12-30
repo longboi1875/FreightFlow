@@ -1,9 +1,14 @@
 """Small transactional dispatch model. All money is in Canadian cents."""
 import sqlite3
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from ranking import ROSTER
+from invoice_pdf import render
 from contextlib import contextmanager
 
 STAGES = {"Queued": "Assigned", "Assigned": "Picked up", "Picked up": "Delivered"}
-DRIVERS = ("Driver 01", "Driver 02", "Driver 03")
+DRIVERS = tuple(d.name for d in ROSTER if not d.unavailable)
 
 
 class Conflict(Exception):
@@ -21,7 +26,7 @@ def connection(path):
         db.close()
 
 
-def initialize(path):
+def initialize(path, reset=False):
     with connection(path) as db:
         db.executescript("""
         CREATE TABLE IF NOT EXISTS moves (
@@ -32,9 +37,12 @@ def initialize(path):
         );
         CREATE TABLE IF NOT EXISTS events (
             move_id INTEGER, version INTEGER, action TEXT,
-            created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(move_id, version)
+            signature TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(move_id, version)
         );
         """)
+        if reset:
+            db.execute("DELETE FROM events")
+            db.execute("DELETE FROM moves")
         db.executemany("""INSERT OR IGNORE INTO moves
             (customer, unit, leg, origin, destination, driver, status, base, fuel_bps)
             VALUES (?,?,?,?,?,?,?,?,?)""", [
@@ -50,37 +58,50 @@ def price(base, fuel_bps):
     return base + (base * fuel_bps + 5000) // 10000
 
 
-def advance(path, move_id, version, driver=None):
+def advance(path, move_id, version, command, driver=None, signature=None):
     with connection(path) as db:
         db.execute("BEGIN IMMEDIATE")
         move = db.execute("SELECT * FROM moves WHERE id=?", (move_id,)).fetchone()
         if not move or move["version"] != version:
-            raise Conflict("This trip changed. Review the latest board.")
-        if db.execute("""SELECT 1 FROM moves WHERE unit=? AND leg<?
-                         AND status NOT IN ('Delivered','Invoiced')""",
-                      (move["unit"], move["leg"])).fetchone():
-            raise Conflict("Deliver the previous leg first.")
+            raise Conflict("The trip changed since it was loaded")
+        previous = db.execute("""SELECT leg FROM moves WHERE unit=? AND leg<?
+                         AND status NOT IN ('Delivered','Invoiced') ORDER BY leg""",
+                      (move["unit"], move["leg"])).fetchone()
+        if previous:
+            raise Conflict(f"Deliver trip {previous['leg']} first.")
         target = STAGES.get(move["status"])
-        if not target:
-            raise Conflict("Trip already delivered.")
+        if target != {"assign": "Assigned", "pickup": "Picked up", "deliver": "Delivered"}[command]:
+            raise Conflict(f"Cannot {command} a trip with status {move['status']}.")
+        if target == "Delivered" and not signature:
+            raise Conflict("Signature required.")
         assigned = move["driver"] or driver
         if assigned not in DRIVERS:
-            raise Conflict("Select a demo driver.")
+            raise Conflict("Select an available demo driver.")
         db.execute("UPDATE moves SET status=?, driver=?, version=version+1 WHERE id=?",
                    (target, assigned, move_id))
-        db.execute("INSERT INTO events(move_id, version, action) VALUES (?,?,?)",
-                   (move_id, version + 1, target))
+        db.execute("INSERT INTO events(move_id, version, action, signature) VALUES (?,?,?,?)",
+                   (move_id, version + 1, target, signature))
+        return target
 
 
 def invoice(path, unit):
-    with connection(path) as db:
-        db.execute("BEGIN IMMEDIATE")
-        legs = db.execute("SELECT * FROM moves WHERE unit=?", (unit,)).fetchall()
-        if not legs or any(m["status"] != "Delivered" for m in legs):
-            raise Conflict("All legs must be delivered and unbilled.")
-        for move in legs:
-            amount = price(move["base"], move["fuel_bps"])
-            db.execute("""UPDATE moves SET billed=?, status='Invoiced',
-                          version=version+1 WHERE id=?""", (amount, move["id"]))
-            db.execute("INSERT INTO events(move_id, version, action) VALUES (?,?,?)",
-                       (move["id"], move["version"] + 1, "Invoiced"))
+    directory = Path(path).parent / "output"
+    directory.mkdir(exist_ok=True)
+    destination = directory / f"invoice-{unit}.pdf"
+    with TemporaryDirectory(dir=directory) as staging:
+        draft = Path(staging) / "invoice.pdf"
+        with connection(path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            legs = db.execute("SELECT * FROM moves WHERE unit=? ORDER BY leg", (unit,)).fetchall()
+            if not legs or any(m["status"] != "Delivered" for m in legs):
+                raise Conflict("All trips must be delivered and unbilled.")
+            lines = [(m, price(m["base"], m["fuel_bps"])) for m in legs]
+            render(draft, lines)
+            for move, amount in lines:
+                db.execute("""UPDATE moves SET billed=?, status='Invoiced',
+                              version=version+1 WHERE id=?""", (amount, move["id"]))
+                db.execute("INSERT INTO events(move_id, version, action) VALUES (?,?,?)",
+                           (move["id"], move["version"] + 1, "Invoiced"))
+            # Publish the complete PDF before allowing SQLite to commit.
+            draft.replace(destination)
+    return destination, lines

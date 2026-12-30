@@ -1,55 +1,76 @@
+import re
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from app import create_app
-from dispatch import connection, price
+import dispatch
+import main
+from ranking import Driver, rank
 
 
-class DispatchTests(unittest.TestCase):
+class DemoTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.path = folder.name + "/test.db"
-        app = create_app(self.path)
-        app.testing = True
-        self.client = app.test_client()
+        self.root = Path(folder.name)
+        self.path = self.root / "test.db"
+        dispatch.initialize(self.path)
 
-    def advance(self, key, version):
-        return self.client.post(f"/trips/{key}", data={"version": version, "driver": "Driver 01"})
+    def test_readme_commands(self):
+        script = Path(main.__file__)
+        sections = script.with_name("README.md").read_text().split("Final output should look like")[1:]
+        outputs = [re.search(r"```\n(.*?)\n```", s, re.S)[1] for s in sections]
+        self.assertEqual(len(outputs), len(main.DEMOS))
+        for args, expected in [([], "\n\n".join(outputs)), *zip(([k] for k in main.DEMOS), outputs)]:
+            with self.subTest(args=args):
+                result = subprocess.check_output([sys.executable, script, *args], cwd=self.root, text=True)
+                self.assertEqual(result, expected + "\n")
+        out = self.root / "output"
+        self.assertEqual(len(list(out.glob("*.pdf"))), 5)
+        for pdf in out.glob("*.pdf"):
+            self.assertTrue(pdf.read_bytes().startswith(b"%PDF"))
+        deposits = (out / "sample-deposits.csv").read_text().splitlines()[1:]
+        self.assertEqual(sum(int(row.split(",")[1].replace(".", "")) for row in deposits), 709500)
 
-    def test_sequence(self):
-        self.assertEqual(self.advance(2, 0).status_code, 409)
-        self.assertEqual(self.client.post("/invoice/DEMO-101").status_code, 409)
+    def test_inclusive_window(self):
+        drivers = [Driver("a", 1, 12.5), Driver("b", 2, 12), Driver("c", 3, 10)]
+        self.assertEqual([d.name for d, _ in rank(drivers)], ["b", "c", "a"])
 
-    def test_stale_form(self):
-        self.assertEqual(self.advance(1, 0).status_code, 303)
-        self.assertEqual(self.advance(1, 0).status_code, 409)
+    def test_ambiguous_receipt(self):
+        with dispatch.connection(self.path) as db:
+            db.execute("UPDATE moves SET origin='Pier A' WHERE leg=2")
+            self.assertEqual(main.match(db, "Container: DEMO-101\nGate: Pier A")[0], "needs review")
 
-    def complete(self):
-        for key in [1, 2]:
-            for version in range(3):
-                self.assertEqual(self.advance(key, version).status_code, 303)
+    def test_order_and_version(self):
+        with self.assertRaises(dispatch.Conflict):
+            dispatch.advance(self.path, 2, 0, "assign", "Driver 01")
+        dispatch.advance(self.path, 1, 0, "assign", "Driver 01")
+        with self.assertRaises(dispatch.Conflict):
+            dispatch.advance(self.path, 1, 0, "pickup")
 
-    def test_invoice_once(self):
-        self.complete()
-        self.assertIn(b"Invoice $316.13", self.client.get("/").data)
-        self.assertEqual(self.client.post("/invoice/DEMO-101").status_code, 303)
-        self.assertEqual(self.client.post("/invoice/DEMO-101").status_code, 409)
-        with connection(self.path) as db:
-            self.assertEqual(db.execute("SELECT sum(billed) FROM moves").fetchone()[0], 31613)
-            self.assertEqual(db.execute("SELECT count(*) FROM events").fetchone()[0], 8)
+    def test_billing(self):
+        self.assertEqual(dispatch.price(18500, 1250), 20813)
+        with self.assertRaises(dispatch.Conflict):
+            dispatch.invoice(self.path, "DEMO-101")
+        main.driver(self.path, display=False)
+        dispatch.invoice(self.path, "DEMO-101")
+        with self.assertRaises(dispatch.Conflict):
+            dispatch.invoice(self.path, "DEMO-101")
 
-    def test_failed_event_rolls_back_invoice(self):
-        self.complete()
-        with connection(self.path) as db:
+    def test_failures_leave_no_billed_trips(self):
+        main.driver(self.path, display=False)
+        with patch("dispatch.render", side_effect=OSError), self.assertRaises(OSError):
+            dispatch.invoice(self.path, "DEMO-101")
+        with dispatch.connection(self.path) as db:
             db.execute("""CREATE TRIGGER reject_event BEFORE INSERT ON events
                 WHEN NEW.move_id=2 BEGIN SELECT RAISE(ABORT, 'test failure'); END""")
         with self.assertRaises(sqlite3.IntegrityError):
-            self.client.post("/invoice/DEMO-101")
-        with connection(self.path) as db:
+            dispatch.invoice(self.path, "DEMO-101")
+        with dispatch.connection(self.path) as db:
             self.assertEqual(db.execute("SELECT count(billed) FROM moves").fetchone()[0], 0)
-            self.assertEqual(db.execute("SELECT count(*) FROM events").fetchone()[0], 6)
-
-    def test_half_cent_rounds_up(self):
-        self.assertEqual(price(18500, 1250), 20813)
+            self.assertEqual(db.execute("SELECT count(signature) FROM events").fetchone()[0], 2)
+        self.assertFalse((self.root / "output/invoice-DEMO-101.pdf").exists())

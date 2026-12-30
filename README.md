@@ -1,67 +1,175 @@
 # FreightFlow
 
-This repository is inspired by my work at GRL Freightways, a port trucking company that managed container orders in spreadsheets. In April 2026, I built a small tool to record driver hours and generate Excel reports. I expanded it into FreightFlow, which GRL now uses to manage dispatch, billing and payroll for 24 drivers and about 170 containers a week.
+Dispatch, paperwork, billing and payroll for container trucking.
 
-I rebuilt two of the workflows I developed at GRL for this demo.
+## Table of Contents
 
-- **Multi-trip dispatch.** Dispatchers can assign a different driver to each leg of a container's journey and track it from pickup to delivery.
-- **Container invoicing.** Once the final leg is complete, the app calculates the fuel surcharge for each trip and combines all charges into one invoice.
+- [Overview](#overview)
+- [Features](#features)
+- [Tech Stack](#tech-stack)
+- [Prerequisites](#prerequisites)
+- [Installation](#installation)
+- [Usage (Full Demo)](#usage-full-demo)
+- [Usage (Driver App)](#usage-driver-app)
+- [Usage (Paperwork)](#usage-paperwork)
+- [Usage (Scheduling)](#usage-scheduling)
+- [Usage (Billing)](#usage-billing)
+- [Usage (Payroll)](#usage-payroll)
+- [Tests](#tests)
+
+## Overview
+
+This repository is inspired by my work at GRL Freightways, a port trucking company that ran on spreadsheets. I designed and built the software that now runs the whole operation, from the customer's order to the driver's pay. GRL uses it every day to manage 24 drivers and about 170 containers a week, and it saves the office about 8 hours a week.
 
 **Note on IP and confidentiality:** GRL's original repository and commit history remain private because they contain sensitive company data. I wrote this demo separately using fictional drivers, customers, routes and rates. It includes no GRL production code or business records.
 
-## What the full system does
+## Features
 
-- **Dispatch.** Staff enter container orders, plan trips, assign drivers and check container status at the GCT and DP World terminals.
-- **Driver app.** Drivers get their assignments, scan gate receipts and collect delivery signatures on their phones.
-- **Billing.** The app prices each trip from the customer's rates, adds fuel and port fees, and creates the invoice.
-- **Payroll and accounting.** It calculates driver pay, emails statements, and creates RBC direct-deposit files and QuickBooks exports.
-- **Fair work allocation.** It suggests who should get the next day's work based on hours so far this month and seniority.
+The full system includes
 
-It's built with Python, Flask and PostgreSQL, and runs on Google Cloud Run. I designed and built it myself, using AI coding tools along the way. We estimate it saves the office about 8 hours a week.
+- **Driver mobile app** used by all 24 drivers to get assignments, message dispatch, scan paperwork and collect delivery signatures
+- **Dispatch board** for planning every container trip, with each driver's workload and availability in one place
+- **Live port tracking** that checks container status at Vancouver's GCT and DP World terminals
+- **Automatic paperwork** that reads gate receipts from email and matches each one to the right trip
+- **Billing** that prices each trip from the customer's rates, fuel and port fees, then creates the invoice
+- **Payroll** that calculates driver pay, emails statements and creates RBC direct-deposit files
+- **Fair scheduling** that ranks drivers for the next day's work by hours and seniority
 
-## The problem this demo covers
+You can try simplified versions of five of these below. They run in the terminal on sample data.
 
-A container often takes more than one trip. It might go from the port to a yard today, then from the yard to a depot tomorrow with a different driver. The customer still expects one invoice.
+## Tech Stack
 
-That sounds simple, but a few things can go wrong.
+- **Demo** Python, SQLite, ReportLab
+- **Full system** Python, Flask, PostgreSQL, Docker, Google Cloud Run
 
-| What can go wrong | What the demo does |
-| --- | --- |
-| Someone starts the second trip before the first is delivered | Blocks it until the earlier trip is done |
-| Two dispatchers change the same trip | Gives each trip a version number and rejects the older edit |
-| Someone clicks Invoice twice | Bills the container only once |
-| Something fails halfway through an invoice | Undoes the whole invoice, so no trip is left half billed |
-| Fuel surcharges create rounding errors | Stores money as whole cents and rounds each trip once |
+## Prerequisites
 
-The demo uses SQLite so you can run it without setting anything up. The real system uses PostgreSQL.
+- Python 3.10+
 
-## Try it
-
-You'll need Python 3.10 or newer. These commands are for macOS or Linux.
+## Installation
 
 ```sh
 git clone https://github.com/longboi1875/freightflow.git
 cd freightflow
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python app.py
+pip install -r requirements.txt
 ```
 
-Then open [localhost:5050](http://localhost:5050/) and find `DEMO-101`, which needs two trips.
+## Usage (Full Demo)
 
-1. Assign a driver to the first trip, then pick it up and deliver it. The second trip stays locked until you do.
-2. Do the same for the second trip.
-3. Click **Invoice $316.13**. Both trips are billed together.
-
-To see the conflict check, open the board in two tabs and update the same trip in both. The second tab will be told the trip has changed.
-
-To start over, stop the app and delete `showcase.db`.
-
-## Run the tests
+To follow one container from dispatch to driver pay
 
 ```sh
-python -m unittest -v
+python main.py
 ```
 
-They also run on GitHub Actions for every push and pull request.
+This runs all five demos below in order. You can also run them one at a time. Each one starts from the same sample data, so you'll always see the same results.
+
+## Usage (Driver App)
+
+To see a container move through two trips with two drivers
+
+```sh
+python main.py driver
+```
+
+Final output should look like
+
+```
+==================== DRIVER APP ====================
+DEMO-101, trip 1   Pier A to East Yard
+  08:00   Driver 02   accepted
+  08:45   Driver 02   picked up
+  09:30   Driver 02   delivered, signature saved
+
+DEMO-101, trip 2   East Yard to Depot 7
+  09:30   unlocked, trip 1 is done
+  10:15   Driver 04   accepted
+  10:40   Driver 04   picked up
+  11:20   Driver 04   delivered, signature saved
+```
+
+## Usage (Paperwork)
+
+To read a folder of sample gate receipts and match them to trips
+
+```sh
+python main.py receipts
+```
+
+Final output should look like
+
+```
+================== GATE RECEIPTS ===================
+receipt-1.txt   DEMO-101, trip 1   matched
+receipt-2.txt   DEMO-102, trip 1   matched
+receipt-3.txt   needs review       container number missing
+```
+
+A receipt is only matched when it fits exactly one trip. Anything unclear goes to a person.
+
+## Usage (Scheduling)
+
+To rank drivers for tomorrow
+
+```sh
+python main.py rank
+```
+
+Final output should look like
+
+```
+================ TOMORROW'S DRIVERS ================
+1  Driver 02   37.0 h   most senior within 2 h of the lowest
+2  Driver 04   36.0 h   lowest hours
+3  Driver 01   40.0 h   most senior within 2 h of the lowest
+4  Driver 03   38.5 h   lowest hours
+-  Driver 05   on leave
+```
+
+## Usage (Billing)
+
+To price both trips and create one invoice
+
+```sh
+python main.py invoice
+```
+
+Final output should look like
+
+```
+===================== INVOICE ======================
+DEMO-101                  Base      Fuel     Total
+Pier A to East Yard    $185.00    $23.13   $208.13
+East Yard to Depot 7    $96.00    $12.00   $108.00
+Total                  $281.00    $35.13   $316.13
+
+Saved to output/invoice-DEMO-101.pdf
+```
+
+## Usage (Payroll)
+
+To calculate driver pay and create the statements
+
+```sh
+python main.py payroll
+```
+
+Final output should look like
+
+```
+===================== PAYROLL ======================
+             Hours      Gross   Deductions    Net pay
+Driver 01     40.0   $2000.00      $120.00   $1880.00
+Driver 02     37.0   $1850.00      $120.00   $1730.00
+Driver 03     38.5   $1925.00      $120.00   $1805.00
+Driver 04     36.0   $1800.00      $120.00   $1680.00
+Total                                        $7095.00
+
+Saved 4 pay statements and a sample deposit file to output/
+```
+
+## Tests
+
+```sh
+python -m unittest
+```
