@@ -1,10 +1,13 @@
 # FreightFlow
 
-I built FreightFlow for GRL Freightways, a port trucking company that was tracking its container orders in spreadsheets. It started in April 2026 as a small tool for entering driver hours and generating Excel files. It kept growing, and today the company uses it to run dispatch, billing and payroll for 24 drivers and about 170 containers a week.
+This repository is inspired by my work at GRL Freightways, a port trucking company that managed container orders in spreadsheets. In April 2026, I built a small tool to record driver hours and generate Excel reports. I expanded it into FreightFlow, which GRL now uses to manage dispatch, billing and payroll for 24 drivers and about 170 containers a week.
 
-**That system is private.** Its code and history contain real payroll, customer and driver data, so I can't publish it. This repo is a much smaller version that covers dispatch and invoicing. You can assign drivers to a container, track each trip, and create one invoice when the last trip is done. The drivers, customers, routes and rates are all fake.
+I rebuilt two of the workflows I developed at GRL for this demo.
 
-![Dispatch board showing five trips with their drivers, statuses and totals](docs/dispatch-board.png)
+- **Multi-trip dispatch.** Dispatchers can assign a different driver to each leg of a container's journey and track it from pickup to delivery.
+- **Container invoicing.** Once the final leg is complete, the app calculates the fuel surcharge for each trip and combines all charges into one invoice.
+
+**Note on IP and confidentiality:** GRL's original repository and commit history remain private because they contain sensitive company data. I wrote this demo separately using fictional drivers, customers, routes and rates. It includes no GRL production code or business records.
 
 ## What the full system does
 
