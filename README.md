@@ -1,52 +1,64 @@
-# Freight Desk
+# FreightFlow
 
-I built a dispatch and billing system for GRL Freightways to help my dad manage container orders that he used to track in spreadsheets. One part of that work was keeping track of containers that needed two or three trips. A different driver could handle each trip, but the customer still needed one invoice for the whole move.
+I built FreightFlow for GRL Freightways, a port trucking company that was tracking its container orders in spreadsheets. It started in April 2026 as a small tool for entering driver hours and generating Excel files. It kept growing, and today the company uses it to run dispatch, billing and payroll for 24 drivers and about 170 containers a week.
 
-GRL uses the full system to manage about **170 containers a week**. We estimate it saves about **6 hours a week on dispatch** and **2 hours a month on invoice preparation**.
+**That system is private.** Its code and history contain real payroll, customer and driver data, so I can't publish it. This repo is a much smaller version that covers dispatch and invoicing. You can assign drivers to a container, track each trip, and create one invoice when the last trip is done. The drivers, customers, routes and rates are all fake.
 
-I rebuilt the dispatch and billing workflow here with fictional drivers, customers, routes and rates. The original repository and its commit history are private because they contain sensitive company data.
+![Dispatch board showing five trips with their drivers, statuses and totals](docs/dispatch-board.png)
 
-## Architecture
+## What the full system does
 
-```mermaid
-flowchart LR
-    Board[Dispatch board] <-->|HTML and form submissions| Flask[Flask · app.py]
-    Flask -->|Assign, pick up, deliver, invoice| Dispatch[dispatch.py]
-    Dispatch -->|Save trips and activity| DB[(SQLite)]
-    DB -->|Read board and recent activity| Flask
-```
+- **Dispatch.** Staff enter container orders, plan trips, assign drivers and check container status at the GCT and DP World terminals.
+- **Driver app.** Drivers get their assignments, scan gate receipts and collect delivery signatures on their phones.
+- **Billing.** The app prices each trip from the customer's rates, adds fuel and port fees, and creates the invoice.
+- **Payroll and accounting.** It calculates driver pay, emails statements, and creates RBC direct-deposit files and QuickBooks exports.
+- **Fair work allocation.** It suggests who should get the next day's work based on hours so far this month and seniority.
 
-[app.py](app.py) reads the current trips and recent activity from SQLite and renders the [dispatch board](templates/board.html) with Jinja. When a dispatcher submits a form, Flask passes the update to [dispatch.py](dispatch.py).
+It's built with Python, Flask and PostgreSQL, and runs on Google Cloud Run. I designed and built it myself, using AI coding tools along the way. We estimate it saves the office about 8 hours a week.
 
-Each trip has a container number and a leg number. For example, `DEMO-101` goes from Pier A to East Yard, then from East Yard to Depot 7. Once the first driver delivers the container to the yard, dispatch can assign the second trip.
+## The problem this demo covers
 
-After the last delivery, the dispatcher can invoice the container. The app calculates the fuel surcharge for each trip, saves the billed amounts and records the updates in the activity log.
+A container often takes more than one trip. It might go from the port to a yard today, then from the yard to a depot tomorrow with a different driver. The customer still expects one invoice.
 
-## Run locally
+That sounds simple, but a few things can go wrong.
 
-These commands assume Python 3.10 or newer on macOS or Linux.
+| What can go wrong | What the demo does |
+| --- | --- |
+| Someone starts the second trip before the first is delivered | Blocks it until the earlier trip is done |
+| Two dispatchers change the same trip | Gives each trip a version number and rejects the older edit |
+| Someone clicks Invoice twice | Bills the container only once |
+| Something fails halfway through an invoice | Undoes the whole invoice, so no trip is left half billed |
+| Fuel surcharges create rounding errors | Stores money as whole cents and rounds each trip once |
+
+The demo uses SQLite so you can run it without setting anything up. The real system uses PostgreSQL.
+
+## Try it
+
+You'll need Python 3.10 or newer. These commands are for macOS or Linux.
 
 ```sh
-git clone https://github.com/longboi1875/freight-management-platform.git
-cd freight-management-platform
+git clone https://github.com/longboi1875/freightflow.git
+cd freightflow
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python app.py
 ```
 
-Open [localhost:5050](http://localhost:5050). The first run seeds a local SQLite database. No accounts, API keys or external services are required. To start fresh, stop the server and rename `showcase.db` before restarting.
+Then open [localhost:5050](http://localhost:5050/) and find `DEMO-101`, which needs two trips.
 
-## Try it out
+1. Assign a driver to the first trip, then pick it up and deliver it. The second trip stays locked until you do.
+2. Do the same for the second trip.
+3. Click **Invoice $316.13**. Both trips are billed together.
 
-Find `DEMO-101` on the board and work through both trips. Assign a driver, then click **Pick up** and **Deliver** for each leg. After the second delivery, click **Invoice $316.13** to mark both trips as invoiced.
+To see the conflict check, open the board in two tabs and update the same trip in both. The second tab will be told the trip has changed.
 
-| Leg | Base (CAD) | Fuel at 12.5% | Total |
-| --- | ---: | ---: | ---: |
-| Pier A → East Yard | $185.00 | $23.13 | $208.13 |
-| East Yard → Depot 7 | $96.00 | $12.00 | $108.00 |
-| **Container** | **$281.00** | **$35.13** | **$316.13** |
+To start over, stop the app and delete `showcase.db`.
 
-## Tests
+## Run the tests
 
-Run `python -m unittest -v` to check trip order, conflicting edits, rounding, duplicate invoices and transaction rollback. The [tests](test_dispatch.py) also run on GitHub Actions for pushes and pull requests.
+```sh
+python -m unittest -v
+```
+
+They also run on GitHub Actions for every push and pull request.
