@@ -1,0 +1,21 @@
+body{margin:0;background:#f4f7fa;color:#172f45;font:15px/1.45 system-ui,sans-serif}
+header,section{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{padding:18px 5%;background:#102a41;color:white;font-size:20px}
+header span{color:#80ead3;font:600 11px system-ui;letter-spacing:1px}
+main{width:90%;max-width:1240px;margin:36px auto}
+h1{letter-spacing:-1px}h2{font-size:18px;margin-top:30px}
+section{flex-wrap:wrap;margin-bottom:24px}
+section div,article{background:white;border:1px solid #dae3eb;border-radius:12px}
+section div{padding:16px 22px;flex:1;white-space:nowrap;color:#52687c}
+b{display:block;font-size:28px;color:#103755}
+article{overflow:auto}
+table{width:100%;border-collapse:collapse;white-space:nowrap;text-align:left}
+th,td{padding:16px;border-bottom:1px solid #eaf0f4}
+th,small,p{color:#53697b;font-size:13px}
+small{display:block;margin-top:3px}
+.pill{background:#edf1f6;border-radius:20px;padding:5px 10px;font-size:13px;font-weight:600}
+.Assigned{background:#e2efff;color:#134991}.Picked{background:#fff1ca;color:#805109}
+.Delivered,.Invoiced{background:#d9f7ec;color:#03634e}
+button,select{font:inherit;font-size:14px;padding:8px 10px;border:1px solid #cddae5;background:white;border-radius:7px}
+button{background:#076858;border-color:#076858;color:white;cursor:pointer}
+button:hover{background:#104839}
